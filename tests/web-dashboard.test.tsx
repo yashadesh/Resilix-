@@ -7,6 +7,7 @@ import { ResilixDashboard } from '../apps/web/src/App.tsx';
 import { CommandCenterView } from '../apps/web/src/components/CommandCenterView.tsx';
 import { DlqWorkbenchView } from '../apps/web/src/components/DlqWorkbenchView.tsx';
 import { EventSimulatorView } from '../apps/web/src/components/EventSimulatorView.tsx';
+import { resetStaticSpaModeForTests, resilixApi } from '../apps/web/src/lib/api.ts';
 import { ThemeProvider } from '../apps/web/src/lib/theme.tsx';
 
 // Polyfill ResizeObserver and matchMedia for Recharts & Sonner in jsdom
@@ -87,6 +88,7 @@ describe('RESILIX Web Dashboard — States, DLQ Replay Flow & Theme Persistence'
 
   afterEach(() => {
     cleanup();
+    resetStaticSpaModeForTests();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -1076,6 +1078,66 @@ describe('RESILIX Web Dashboard — States, DLQ Replay Flow & Theme Persistence'
     expect(localStorage.getItem('resilix_event_composer_draft_v1')).toBeNull();
     expect(localStorage.getItem('resilix_theme')).toBe('dark');
   });
+
+  it('automatically runs cleanly on static SPA hosts (e.g. Vercel rewrite returning index.html for /api/* and /health)', async () => {
+    const htmlSpaResponse = () =>
+      new Response('<!doctype html><html><body><div id="root"></div></body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(htmlSpaResponse())));
+
+    const queryClient = createTestQueryClient();
+    render(<ResilixDashboard queryClient={queryClient} />);
+
+    // Dashboard renders empty state cleanly with zero error banners
+    await waitFor(() => {
+      expect(screen.getByText('No Ingestion Events Found')).toBeInTheDocument();
+    });
+
+    // Ingest an INR event with currency drift (₹ -> INR) and verify self-healing + dedup + reset
+    const ingested = await resilixApi.ingestEvent({
+      source_system: 'stripe-payments',
+      event_type: 'order.paid',
+      idempotencyKey: 'vercel-static-demo-1',
+      payload: {
+        vendor_name: 'Razorpay India Pvt Ltd',
+        document_id: 'INV-VERCEL-001',
+        date: '14/12/2026',
+        currency: '₹',
+        line_items: [{ id: 'LI-1', description: 'Cloud Compute', qty: 2, unit_price: '₹1,500', amount: '₹2,500' }],
+        subtotal: 2500,
+        tax_amount: 540,
+        grand_total: 3000,
+      },
+    });
+    expect(ingested.status).toBe('SUCCEEDED');
+    expect(ingested.idempotent_replay).toBe(false);
+
+    // Re-ingesting with same Idempotency-Key deduplicates immediately
+    const duplicate = await resilixApi.ingestEvent({
+      source_system: 'stripe-payments',
+      event_type: 'order.paid',
+      idempotencyKey: 'vercel-static-demo-1',
+      payload: { vendor_name: 'Razorpay India Pvt Ltd', document_id: 'INV-VERCEL-001' },
+    });
+    expect(duplicate.idempotent_replay).toBe(true);
+    expect(duplicate.event_id).toBe(ingested.event_id);
+
+    // Metrics reflect healed event and reset wipes workspace cleanly
+    const summary = await resilixApi.getMetricsSummary();
+    expect(summary.total_events).toBe(1);
+    expect(summary.healed_succeeded_count).toBe(1);
+
+    const reset = await resilixApi.resetWorkspace();
+    expect(reset.cleared).toBe(true);
+    expect(reset.deleted.events).toBe(1);
+
+    const afterReset = await resilixApi.getMetricsSummary();
+    expect(afterReset.total_events).toBe(0);
+  });
 });
+
 
 

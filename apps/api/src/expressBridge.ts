@@ -55,11 +55,50 @@ function isProtectedMutationPath(method: string, path: string): boolean {
   return false;
 }
 
+export interface ResilixApiRouterOptions {
+  /**
+   * When true (default on Vercel Serverless), executes the deterministic worker inline
+   * before sending the HTTP response so serverless freezes never leave events stuck in QUEUED.
+   */
+  serverlessInlineWorker?: boolean;
+}
+
 /**
- * Schedules the Phase 2/4 deterministic worker processor asynchronously against live
- * Cloud SQL PostgreSQL while preserving the W3C traceparent context from HTTP ingest.
+ * Schedules or executes the deterministic worker processor against live PostgreSQL
+ * while preserving the W3C traceparent context from HTTP ingest.
  */
-function dispatchAsyncWorker(jobData: IngestionQueueJobData): void {
+async function dispatchWorker(
+  jobData: IngestionQueueJobData,
+  inline: boolean
+): Promise<void> {
+  if (inline) {
+    for (let cycle = 0; cycle < 5; cycle++) {
+      try {
+        const outcome = await processIngestionEvent(jobData, {
+          repository: postgresEventRepository,
+          logger,
+          workerId: 'resilix-serverless-worker',
+          backoffOptions: {
+            baseDelayMs: 30,
+            maxDelayMs: 120,
+            minDelayMs: 15,
+          },
+        });
+        if (outcome.finalStatus === 'RETRY_SCHEDULED' && outcome.nextRetryDelayMs) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.min(outcome.nextRetryDelayMs!, 250))
+          );
+          continue;
+        }
+        return;
+      } catch (error) {
+        logger.error({ err: error, event_id: jobData.eventId }, 'Inline serverless worker error');
+        return;
+      }
+    }
+    return;
+  }
+
   const executeAttempt = async () => {
     try {
       const outcome = await processIngestionEvent(jobData, {
@@ -89,12 +128,13 @@ function dispatchAsyncWorker(jobData: IngestionQueueJobData): void {
 }
 
 /**
- * Mounts RESILIX PostgreSQL-backed REST endpoints on the Express preview server
+ * Mounts RESILIX PostgreSQL-backed REST endpoints on the Express preview or serverless app
  * with W3C OpenTelemetry trace propagation, SHA-256 API key auth, and sliding-window
  * rate limiting headers (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `Retry-After`).
  */
-export function createResilixApiRouter(): Router {
+export function createResilixApiRouter(options: ResilixApiRouterOptions = {}): Router {
   const router = Router();
+  const runWorkerInline = options.serverlessInlineWorker ?? process.env['VERCEL'] === '1';
   const apiKeyAuth = createApiKeyAuthenticator();
   const rateLimiter = new InMemorySlidingWindowRateLimiter({
     limit: Number(process.env['RATE_LIMIT_MAX'] ?? 240),
@@ -250,14 +290,17 @@ export function createResilixApiRouter(): Router {
                 },
                 async () => {
                   const traceContext = injectTraceContext({});
-                  dispatchAsyncWorker({
-                    eventId: event.id,
-                    idempotencyKey: event.idempotencyKey,
-                    sourceSystem: event.sourceSystem,
-                    eventType: event.eventType,
-                    traceId,
-                    traceContext,
-                  });
+                  await dispatchWorker(
+                    {
+                      eventId: event.id,
+                      idempotencyKey: event.idempotencyKey,
+                      sourceSystem: event.sourceSystem,
+                      eventType: event.eventType,
+                      traceId,
+                      traceContext,
+                    },
+                    runWorkerInline
+                  );
                 }
               );
 
@@ -466,14 +509,17 @@ export function createResilixApiRouter(): Router {
                   },
                   async () => {
                     const traceContext = injectTraceContext({});
-                    dispatchAsyncWorker({
-                      eventId: event.id,
-                      idempotencyKey: event.idempotencyKey,
-                      sourceSystem: event.sourceSystem,
-                      eventType: event.eventType,
-                      traceId,
-                      traceContext,
-                    });
+                    await dispatchWorker(
+                      {
+                        eventId: event.id,
+                        idempotencyKey: event.idempotencyKey,
+                        sourceSystem: event.sourceSystem,
+                        eventType: event.eventType,
+                        traceId,
+                        traceContext,
+                      },
+                      runWorkerInline
+                    );
                   }
                 );
 
@@ -662,14 +708,17 @@ export function createResilixApiRouter(): Router {
           }
 
           const traceContext = injectTraceContext({});
-          dispatchAsyncWorker({
-            eventId: replayed.event.id,
-            idempotencyKey: replayed.event.idempotencyKey,
-            sourceSystem: replayed.event.sourceSystem,
-            eventType: replayed.event.eventType,
-            traceId: span.spanContext().traceId,
-            traceContext,
-          });
+          await dispatchWorker(
+            {
+              eventId: replayed.event.id,
+              idempotencyKey: replayed.event.idempotencyKey,
+              sourceSystem: replayed.event.sourceSystem,
+              eventType: replayed.event.eventType,
+              traceId: span.spanContext().traceId,
+              traceContext,
+            },
+            runWorkerInline
+          );
 
           res.status(202).json({
             replayed: true,
@@ -720,14 +769,17 @@ export function createResilixApiRouter(): Router {
               results.push({ dlq_id: dlqId, status: 'NOT_FOUND' });
               continue;
             }
-            dispatchAsyncWorker({
-              eventId: replayed.event.id,
-              idempotencyKey: replayed.event.idempotencyKey,
-              sourceSystem: replayed.event.sourceSystem,
-              eventType: replayed.event.eventType,
-              traceId: span.spanContext().traceId,
-              traceContext,
-            });
+            await dispatchWorker(
+              {
+                eventId: replayed.event.id,
+                idempotencyKey: replayed.event.idempotencyKey,
+                sourceSystem: replayed.event.sourceSystem,
+                eventType: replayed.event.eventType,
+                traceId: span.spanContext().traceId,
+                traceContext,
+              },
+              runWorkerInline
+            );
             results.push({
               dlq_id: replayed.dlq.id,
               event_id: replayed.event.id,

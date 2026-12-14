@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import type { EventStatus } from '../../../../packages/shared/src/schemas.ts';
+import { handleStaticApiRequest } from './staticEngine.ts';
 
 export interface ApiIngestionEvent {
   id: string;
@@ -246,7 +247,23 @@ export function useSessionApiKey(): string {
   );
 }
 
+// Latched automatically ONLY when a same-origin /api or /health request returns
+// an HTML SPA fallback (e.g. Vercel static SPA rewrite -> /index.html).
+let staticSpaMode = false;
+
+export function isStaticSpaMode(): boolean {
+  return staticSpaMode;
+}
+
+export function resetStaticSpaModeForTests(): void {
+  staticSpaMode = false;
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  if (staticSpaMode && !API_BASE) {
+    return handleStaticApiRequest<T>(url, init);
+  }
+
   const headers = new Headers(init?.headers ?? undefined);
   if (sessionApiKey && !headers.has('X-API-Key')) {
     headers.set('X-API-Key', sessionApiKey);
@@ -262,6 +279,19 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   const text = await response.text();
+  const contentType = response.headers?.get('content-type')?.toLowerCase() ?? '';
+  const trimmedStart = text.trimStart().toLowerCase();
+  const isStaticHtmlRewrite =
+    !API_BASE &&
+    (contentType.includes('text/html') ||
+      trimmedStart.startsWith('<!doctype html') ||
+      trimmedStart.startsWith('<html'));
+
+  if (isStaticHtmlRewrite) {
+    staticSpaMode = true;
+    return handleStaticApiRequest<T>(url, init);
+  }
+
   let parsed: unknown = null;
   try {
     parsed = text ? JSON.parse(text) : null;
