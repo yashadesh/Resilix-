@@ -1,0 +1,6 @@
+{
+  "name": "VeriFlow AI",
+  "description": "Self-Healing Document & Evidence Ingestion Engine with deterministic validation, Tier-1/Tier-2 neuro-symbolic routing, Dead-Letter Queue review, and SHA-256 idempotency telemetry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

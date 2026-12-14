@@ -1,0 +1,17 @@
+{
+  "name": "RESILIX — Infrastructure That Recovers",
+  "short_name": "RESILIX",
+  "description": "RESILIX is a self-healing data ingestion and distributed processing platform that helps developers build reliable event-driven systems through intelligent failure handling, automated retries, idempotent processing, dead-letter management and system observability.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#060913",
+  "theme_color": "#060913",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

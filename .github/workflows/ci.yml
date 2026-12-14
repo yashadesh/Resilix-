@@ -1,0 +1,61 @@
+name: RESILIX CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, Tests, Build & Drizzle Migration Check
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: resilix_ci
+          POSTGRES_PASSWORD: resilix_ci_password
+          POSTGRES_DB: resilix_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U resilix_ci -d resilix_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: TypeScript typecheck (tsc --noEmit)
+        run: npm run lint
+
+      - name: Run Vitest unit & integration test suite
+        run: npm test
+
+      - name: Build production frontend bundle
+        run: npm run build
+
+      - name: Verify Drizzle SQL migrations apply cleanly on PostgreSQL 16
+        env:
+          SQL_HOST: 127.0.0.1
+          SQL_PORT: 5432
+          SQL_ADMIN_USER: resilix_ci
+          SQL_ADMIN_PASSWORD: resilix_ci_password
+          SQL_DB_NAME: resilix_ci
+        run: |
+          test -d packages/db/migrations
+          ls -la packages/db/migrations/*.sql
+          npx drizzle-kit push --config=src/db/drizzle.config.ts --force
+          npx drizzle-kit check --config=packages/db/drizzle.config.ts
