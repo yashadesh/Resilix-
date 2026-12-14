@@ -1137,7 +1137,71 @@ describe('RESILIX Web Dashboard — States, DLQ Replay Flow & Theme Persistence'
     const afterReset = await resilixApi.getMetricsSummary();
     expect(afterReset.total_events).toBe(0);
   });
+
+  it('renders Custom Event Payload Composer directly beneath Universal File & Transaction Intake on Command Center and immediately updates live banner, Pipeline Topology, and Live Event Stream on submit', async () => {
+    const htmlSpaResponse = () =>
+      new Response('<!doctype html><html><body><div id="root"></div></body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(htmlSpaResponse())));
+
+    const queryClient = createTestQueryClient();
+    render(<ResilixDashboard queryClient={queryClient} />);
+
+    // Confirm Universal File & Transaction Intake and Custom Event Payload Composer both appear on Command Center,
+    // with the composer positioned directly beneath the intake card in document order.
+    const intakeHeading = await screen.findByText(/Universal File & Transaction Intake/i);
+    const composerHeading = screen.getByText('Custom Event Payload Composer');
+    expect(
+      intakeHeading.compareDocumentPosition(composerHeading) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    // Enter a unique Idempotency-Key and custom JSON payload right on Command Center
+    const customPayload = {
+      vendor_name: 'Bharat Pay Logistics Pvt Ltd',
+      document_id: 'INV-CC-9091',
+      date: '2026-12-14',
+      currency: 'INR',
+      line_items: [
+        { id: 'LI-1', description: 'Express Freight', qty: 2, unit_price: 2500, amount: 5000 },
+      ],
+      subtotal: 5000,
+      tax_amount: 900,
+      grand_total: 5900,
+    };
+
+    fireEvent.change(screen.getByLabelText('Idempotency-Key (optional)'), {
+      target: { value: 'cc-live-submit-9091' },
+    });
+    fireEvent.change(screen.getByLabelText('JSON Payload'), {
+      target: { value: JSON.stringify(customPayload, null, 2) },
+    });
+
+    // Submit directly from Command Center
+    fireEvent.click(screen.getByRole('button', { name: /POST \/api\/v1\/events\/ingest/i }));
+
+    // Immediately updates Live Event Stream, Live Story Banner, and KPI/Pipeline Topology counts
+    await waitFor(() => {
+      expect(screen.getByText('cc-live-submit-9091')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          /Checked for duplicates \(none found\) → Read 1 transaction from your event payload → Double-checked all math → Saved safely to database!/i
+        )
+      ).toBeInTheDocument();
+      expect(screen.getByText('1 in last 1h')).toBeInTheDocument();
+    });
+
+    // Switching to Event Simulator tab keeps the Custom Event Payload Composer available with the saved draft
+    fireEvent.click(screen.getByRole('button', { name: /Event Simulator/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Custom Event Payload Composer')).toBeInTheDocument();
+      expect(screen.getByLabelText('Idempotency-Key (optional)')).toHaveValue('cc-live-submit-9091');
+    });
+  });
 });
+
 
 
 

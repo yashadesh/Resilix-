@@ -25,6 +25,7 @@ export interface LiveUploadActivity {
   format: 'pdf' | 'csv' | 'json' | 'image';
   dedupReplayConfirmed: boolean;
   statementDetected?: boolean;
+  isJsonEvent?: boolean;
   updatedAt: number;
 }
 
@@ -126,11 +127,13 @@ export function buildPlainEnglishStory(params: {
 }): PlainEnglishStory {
   const { event, auditLogs, activeUpload } = params;
 
-  // Instant duplicate replay from dropzone / sample button
+  // Instant duplicate replay from dropzone / sample button / composer
   if (activeUpload?.dedupReplayConfirmed) {
     const label = activeUpload.filename;
     const steps = [
-      'Checked file fingerprint (SHA-256)',
+      activeUpload.isJsonEvent
+        ? 'Checked Idempotency-Key & SHA-256 fingerprint'
+        : 'Checked file fingerprint (SHA-256)',
       `Found an exact duplicate of ${label} already saved`,
       'Blocked the repeat so your database stays clean!',
     ];
@@ -167,10 +170,10 @@ export function buildPlainEnglishStory(params: {
   const fileMeta = getFileMeta(event.sanitizedPayload);
   const filename =
     (typeof fileMeta?.['filename'] === 'string' && fileMeta['filename']) ||
-    (activeUpload?.eventId === event.id ? activeUpload.filename : null);
+    (activeUpload?.eventId === event.id && !activeUpload.isJsonEvent ? activeUpload.filename : null);
   const formatRaw =
     (typeof fileMeta?.['format'] === 'string' && fileMeta['format']) ||
-    (activeUpload?.eventId === event.id ? activeUpload.format : null);
+    (activeUpload?.eventId === event.id && !activeUpload.isJsonEvent ? activeUpload.format : null);
   const statementDetected = Boolean(fileMeta?.['statement_detected']);
   const lineItems = Array.isArray(event.sanitizedPayload?.['line_items'])
     ? (event.sanitizedPayload['line_items'] as unknown[])

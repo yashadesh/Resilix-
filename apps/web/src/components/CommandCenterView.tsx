@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import {
   Area,
@@ -20,8 +21,14 @@ import {
   Search,
 } from 'lucide-react';
 import type { EventStatus } from '../../../../packages/shared/src/schemas.ts';
-import { useEventsList, useMetricsSummary } from '../lib/api.ts';
+import {
+  queryKeys,
+  useEventsList,
+  useMetricsSummary,
+  type ApiIngestResponse,
+} from '../lib/api.ts';
 import { useTheme } from '../lib/theme.tsx';
+import { CustomEventPayloadComposer } from './CustomEventPayloadComposer.tsx';
 import { LiveStoryBanner, type LiveUploadActivity } from './LiveStoryBanner.tsx';
 import { MultiFormatUploadZone } from './MultiFormatUploadZone.tsx';
 import { PipelineTopology } from './PipelineTopology.tsx';
@@ -70,6 +77,7 @@ export function CommandCenterView({
   onOpenDlq,
 }: CommandCenterViewProps) {
   const { theme } = useTheme();
+  const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<EventStatus | 'ALL'>('ALL');
   const [sourceFilter, setSourceFilter] = useState('');
   const [searchKey, setSearchKey] = useState('');
@@ -83,6 +91,28 @@ export function CommandCenterView({
     limit: 30,
     offset: 0,
   });
+
+  const handleComposerDispatched = (
+    response: ApiIngestResponse,
+    meta: { sourceSystem: string; eventType: string }
+  ) => {
+    setActiveUpload({
+      eventId: response.event_id,
+      filename: `${meta.sourceSystem} · ${meta.eventType}`,
+      format: 'json',
+      dedupReplayConfirmed: response.idempotent_replay,
+      isJsonEvent: true,
+      updatedAt: Date.now(),
+    });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.eventDetail(response.event_id) });
+    void metricsQuery.refetch();
+    void eventsQuery.refetch();
+    setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.eventDetail(response.event_id) });
+      void metricsQuery.refetch();
+      void eventsQuery.refetch();
+    }, 650);
+  };
 
   const metrics = metricsQuery.data;
   const totalEvents = metrics?.total_events ?? 0;
@@ -115,6 +145,13 @@ export function CommandCenterView({
         onInspectEvent={onSelectEvent}
         onOpenDlq={onOpenDlq ?? (() => {})}
         onActivityUpdate={setActiveUpload}
+      />
+
+      {/* Custom Event Payload Composer directly beneath Universal File & Transaction Intake */}
+      <CustomEventPayloadComposer
+        idPrefix="cc"
+        compact
+        onDispatched={handleComposerDispatched}
       />
 
       {/* KPI Telemetry Strip (Strictly Derived from PostgreSQL) */}
