@@ -1147,7 +1147,7 @@ describe('RESILIX Web Dashboard — States, DLQ Replay Flow & Theme Persistence'
     expect(afterReset.total_events).toBe(0);
   });
 
-  it('renders Custom Event Payload Composer directly beneath Universal File & Transaction Intake on Command Center and immediately updates live banner, Pipeline Topology, and Live Event Stream on submit', async () => {
+  it('keeps Custom Event Payload Composer inside Event Simulator (not on Command Center) and updates Command Center live after dispatch', async () => {
     const htmlSpaResponse = () =>
       new Response('<!doctype html><html><body><div id="root"></div></body></html>', {
         status: 200,
@@ -1159,18 +1159,17 @@ describe('RESILIX Web Dashboard — States, DLQ Replay Flow & Theme Persistence'
     const queryClient = createTestQueryClient();
     render(<ResilixDashboard queryClient={queryClient} />);
 
-    // Confirm Universal File & Transaction Intake and Custom Event Payload Composer both appear on Command Center,
-    // with the composer positioned directly beneath the intake card in document order.
-    const intakeHeading = await screen.findByText(/Universal File & Transaction Intake/i);
-    const composerHeading = screen.getByText('Custom Event Payload Composer');
-    expect(
-      intakeHeading.compareDocumentPosition(composerHeading) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+    // Command Center shows Universal File & Transaction Intake without Custom Event Payload Composer
+    await screen.findByText(/Universal File & Transaction Intake/i);
+    expect(screen.queryByText('Custom Event Payload Composer')).not.toBeInTheDocument();
 
-    // Enter a unique Idempotency-Key and custom JSON payload right on Command Center
+    // Switch to Event Simulator tab where Custom Event Payload Composer lives
+    fireEvent.click(screen.getByRole('button', { name: /Event Simulator/i }));
+    await screen.findByText('Custom Event Payload Composer');
+
     const customPayload = {
       vendor_name: 'Bharat Pay Logistics Pvt Ltd',
-      document_id: 'INV-CC-9091',
+      document_id: 'INV-SIM-9091',
       date: '2026-12-14',
       currency: 'INR',
       line_items: [
@@ -1182,31 +1181,24 @@ describe('RESILIX Web Dashboard — States, DLQ Replay Flow & Theme Persistence'
     };
 
     fireEvent.change(screen.getByLabelText('Idempotency-Key (optional)'), {
-      target: { value: 'cc-live-submit-9091' },
+      target: { value: 'sim-live-submit-9091' },
     });
     fireEvent.change(screen.getByLabelText('JSON Payload'), {
       target: { value: JSON.stringify(customPayload, null, 2) },
     });
 
-    // Submit directly from Command Center
     fireEvent.click(screen.getByRole('button', { name: /POST \/api\/v1\/events\/ingest/i }));
 
-    // Immediately updates Live Event Stream, Live Story Banner, and KPI/Pipeline Topology counts
+    // Return to Command Center and verify Live Event Stream, Live Story Banner, and KPI counts updated
+    fireEvent.click(screen.getByRole('button', { name: /Command Center/i }));
     await waitFor(() => {
-      expect(screen.getByText('cc-live-submit-9091')).toBeInTheDocument();
+      expect(screen.getByText('sim-live-submit-9091')).toBeInTheDocument();
       expect(
         screen.getByText(
           /Checked for duplicates \(none found\) → Read 1 transaction from your event payload → Double-checked all math → Saved safely to database!/i
         )
       ).toBeInTheDocument();
       expect(screen.getByText('1 in last 1h')).toBeInTheDocument();
-    });
-
-    // Switching to Event Simulator tab keeps the Custom Event Payload Composer available with the saved draft
-    fireEvent.click(screen.getByRole('button', { name: /Event Simulator/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Custom Event Payload Composer')).toBeInTheDocument();
-      expect(screen.getByLabelText('Idempotency-Key (optional)')).toHaveValue('cc-live-submit-9091');
     });
   });
 });
