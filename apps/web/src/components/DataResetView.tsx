@@ -23,6 +23,7 @@ import { Button } from './ui/button.tsx';
 import { Card, CardContent, CardHeader, Skeleton } from './ui/primitives.tsx';
 
 const COMPOSER_DRAFT_STORAGE_KEY = 'resilix_event_composer_draft_v1';
+const COMPOSER_SYNC_EVENT = 'resilix-composer-draft-updated';
 const STORY_MODE_STORAGE_KEY = 'resilix_simple_story_mode';
 
 function hasSavedBrowserDraft(): boolean {
@@ -36,11 +37,13 @@ function hasSavedBrowserDraft(): boolean {
 export interface DataResetViewProps {
   onGoToCommandCenter: () => void;
   onGoToSimulator: () => void;
+  onWorkspaceCleared?: () => void;
 }
 
 export function DataResetView({
   onGoToCommandCenter,
   onGoToSimulator,
+  onWorkspaceCleared,
 }: DataResetViewProps) {
   const metricsQuery = useMetricsSummary(5000);
   const resetMutation = useResetWorkspace();
@@ -61,6 +64,9 @@ export function DataResetView({
   const handleClearBrowserDraftOnly = () => {
     try {
       window.localStorage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
+      window.dispatchEvent(
+        new CustomEvent(COMPOSER_SYNC_EVENT, { detail: { senderId: 'data-reset', draft: null } })
+      );
       setDraftExists(false);
       toast.success('Saved Event Simulator draft cleared');
     } catch {
@@ -76,11 +82,15 @@ export function DataResetView({
       const result = await resetMutation.mutateAsync();
       setLastResult(result);
       setConfirmed(false);
+      onWorkspaceCleared?.();
 
       if (clearBrowserDrafts) {
         try {
           window.localStorage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
           window.localStorage.removeItem(STORY_MODE_STORAGE_KEY);
+          window.dispatchEvent(
+            new CustomEvent(COMPOSER_SYNC_EVENT, { detail: { senderId: 'data-reset', draft: null } })
+          );
           setDraftExists(false);
         } catch {
           // Ignore storage restrictions in sandboxed environments

@@ -326,17 +326,21 @@ export function LiveStoryBanner({
   const targetEventId = activeUpload?.eventId ?? latestEvent?.id ?? null;
   const detailQuery = useEventDetail(targetEventId);
 
-  const effectiveEvent = detailQuery.data?.event ?? latestEvent;
-  const auditLogs = detailQuery.data?.audit_logs ?? [];
+  const staleActiveUpload = Boolean(activeUpload && detailQuery.isError);
+  const effectiveActiveUpload = staleActiveUpload ? null : activeUpload;
+  const effectiveEvent = detailQuery.isError
+    ? latestEvent
+    : (detailQuery.data?.event ?? latestEvent);
+  const auditLogs = detailQuery.isError ? [] : (detailQuery.data?.audit_logs ?? []);
 
   const story = useMemo(
     () =>
       buildPlainEnglishStory({
         event: effectiveEvent,
         auditLogs,
-        activeUpload,
+        activeUpload: effectiveActiveUpload,
       }),
-    [effectiveEvent, auditLogs, activeUpload]
+    [effectiveEvent, auditLogs, effectiveActiveUpload]
   );
 
   const toneStyles: Record<

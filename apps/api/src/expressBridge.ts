@@ -40,10 +40,26 @@ import { createApiKeyAuthenticator } from './security.ts';
 const logger = createLogger('resilix-preview-api');
 const { tracer } = initTelemetry('resilix-api');
 const inFlightLocks = new Set<string>();
+const pendingWorkerTimers = new Set<ReturnType<typeof setTimeout>>();
 const MAX_API_PAYLOAD_BYTES = Number(process.env['API_BODY_LIMIT_BYTES'] ?? 1_048_576);
 const MAX_FILE_UPLOAD_BYTES = Number(
   process.env['FILE_UPLOAD_MAX_BYTES'] ?? DEFAULT_FILE_UPLOAD_MAX_BYTES
 );
+
+function scheduleWorkerTimer(fn: () => void, delayMs: number): void {
+  const timer = setTimeout(() => {
+    pendingWorkerTimers.delete(timer);
+    fn();
+  }, delayMs);
+  pendingWorkerTimers.add(timer);
+}
+
+function clearPendingWorkerTimers(): void {
+  for (const timer of pendingWorkerTimers) {
+    clearTimeout(timer);
+  }
+  pendingWorkerTimers.clear();
+}
 
 function isProtectedMutationPath(method: string, path: string): boolean {
   if (method === 'POST' && path === '/api/v1/events/ingest') return true;
@@ -113,16 +129,24 @@ async function dispatchWorker(
       });
 
       if (outcome.finalStatus === 'RETRY_SCHEDULED' && outcome.nextRetryDelayMs) {
-        setTimeout(() => {
+        scheduleWorkerTimer(() => {
           void executeAttempt();
         }, outcome.nextRetryDelayMs);
       }
     } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      if (errMsg.includes('does not exist in PostgreSQL')) {
+        logger.debug(
+          { event_id: jobData.eventId },
+          'Skipping worker execution for event removed during workspace reset'
+        );
+        return;
+      }
       logger.error({ err: error, event_id: jobData.eventId }, 'Async worker execution error');
     }
   };
 
-  setTimeout(() => {
+  scheduleWorkerTimer(() => {
     void executeAttempt();
   }, 120);
 }
@@ -812,6 +836,7 @@ export function createResilixApiRouter(options: ResilixApiRouterOptions = {}): R
     }
 
     try {
+      clearPendingWorkerTimers();
       inFlightLocks.clear();
       const deleted = await postgresEventRepository.clearAllData();
       resetRecordedTraceSpans();

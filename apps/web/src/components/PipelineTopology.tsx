@@ -41,7 +41,7 @@ export function PipelineTopology({ metrics, isLoading }: PipelineTopologyProps) 
       <CardContent className="p-4">
         <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-[#1E293B] bg-slate-50 dark:bg-[#060913] p-4">
           <svg
-            viewBox="0 0 920 228"
+            viewBox="0 0 920 258"
             className="h-auto w-full min-w-[720px]"
             role="img"
             aria-label="RESILIX animated pipeline topology showing real-time event counts across states"
@@ -123,9 +123,9 @@ export function PipelineTopology({ metrics, isLoading }: PipelineTopologyProps) 
               markerEnd="url(#rel-arrow-emerald)"
             />
 
-            {/* VALIDATE -> DLQ/QUARANTINE (Permanent Bypass) */}
+            {/* VALIDATE -> DLQ/QUARANTINE (Permanent Bypass routed cleanly below SELF-HEAL) */}
             <path
-              d="M 263 106 L 263 182 L 754 182"
+              d="M 263 106 L 263 238 L 831 238 L 831 214"
               stroke="#F43F5E"
               strokeWidth="1.5"
               fill="none"
@@ -133,8 +133,9 @@ export function PipelineTopology({ metrics, isLoading }: PipelineTopologyProps) 
               markerEnd="url(#rel-arrow-rose)"
             />
             <text
-              x="440"
-              y="174"
+              x="415"
+              y="228"
+              textAnchor="middle"
               fill="#F43F5E"
               fontSize="10"
               fontFamily="JetBrains Mono, monospace"
@@ -144,7 +145,7 @@ export function PipelineTopology({ metrics, isLoading }: PipelineTopologyProps) 
 
             {/* HEAL -> DLQ (Max Retries Exhausted) */}
             <path
-              d="M 708 176 L 754 176"
+              d="M 708 181 L 754 181"
               stroke="#F43F5E"
               strokeWidth="1.5"
               fill="none"

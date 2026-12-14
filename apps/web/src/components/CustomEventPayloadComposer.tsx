@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, RotateCcw, Send, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -11,6 +11,7 @@ import { Button } from './ui/button.tsx';
 import { Card, CardContent, CardHeader, Input } from './ui/primitives.tsx';
 
 export const COMPOSER_STORAGE_KEY = 'resilix_event_composer_draft_v1';
+export const COMPOSER_SYNC_EVENT = 'resilix-composer-draft-updated';
 const CUSTOM_OPTION_VALUE = '__custom__';
 
 export interface SavedComposerDraft {
@@ -144,6 +145,9 @@ export function CustomEventPayloadComposer({
     () => initialDraft?.payloadText ?? JSON.stringify(buildDefaultInrInvoicePayload(), null, 2)
   );
 
+  const instanceIdRef = useRef(`${idPrefix}-${Math.random().toString(36).slice(2, 9)}`);
+  const applyingExternalSyncRef = useRef(false);
+
   // Sync explicit "Load JSON" preset requests from parent (e.g. Event Simulator)
   useEffect(() => {
     if (!externalLoad) return;
@@ -166,22 +170,64 @@ export function CustomEventPayloadComposer({
     }
   }, [externalLastUsedKey]);
 
+  // Listen for updates from other mounted composer instances (e.g., Command Center + Simulator drawer)
+  useEffect(() => {
+    const handleSync = (evt: Event) => {
+      const custom = evt as CustomEvent<{ senderId: string; draft: SavedComposerDraft | null }>;
+      if (!custom.detail || custom.detail.senderId === instanceIdRef.current) return;
+      const incoming = custom.detail.draft;
+      applyingExternalSyncRef.current = true;
+      if (incoming) {
+        setSourceSystem(incoming.sourceSystem);
+        setCustomSourceMode(incoming.customSourceMode);
+        setEventType(incoming.eventType);
+        setCustomEventTypeMode(incoming.customEventTypeMode);
+        setIdempotencyKey(incoming.idempotencyKey);
+        setLastUsedKey(incoming.lastUsedKey);
+        setPayloadText(incoming.payloadText);
+      } else {
+        setSourceSystem(SOURCE_SYSTEM_PRESETS[0]);
+        setCustomSourceMode(false);
+        setEventType(EVENT_TYPE_PRESETS[0]);
+        setCustomEventTypeMode(false);
+        setIdempotencyKey('');
+        setLastUsedKey(null);
+        setPayloadText(JSON.stringify(buildDefaultInrInvoicePayload(), null, 2));
+      }
+    };
+    window.addEventListener(COMPOSER_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(COMPOSER_SYNC_EVENT, handleSync);
+  }, []);
+
   // Persist user's Custom Event Payload Composer state so navigating between tabs
   // or reopening the simulator drawer never resets what the user typed.
   useEffect(() => {
+    const draft: SavedComposerDraft = {
+      sourceSystem,
+      customSourceMode,
+      eventType,
+      customEventTypeMode,
+      idempotencyKey,
+      lastUsedKey,
+      payloadText,
+    };
     try {
-      const draft: SavedComposerDraft = {
-        sourceSystem,
-        customSourceMode,
-        eventType,
-        customEventTypeMode,
-        idempotencyKey,
-        lastUsedKey,
-        payloadText,
-      };
       localStorage.setItem(COMPOSER_STORAGE_KEY, JSON.stringify(draft));
     } catch {
       // Ignore storage quota or private-browsing errors
+    }
+    if (applyingExternalSyncRef.current) {
+      applyingExternalSyncRef.current = false;
+      return;
+    }
+    try {
+      window.dispatchEvent(
+        new CustomEvent(COMPOSER_SYNC_EVENT, {
+          detail: { senderId: instanceIdRef.current, draft },
+        })
+      );
+    } catch {
+      // Ignore environments without CustomEvent support
     }
   }, [
     sourceSystem,

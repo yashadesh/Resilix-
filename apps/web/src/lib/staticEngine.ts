@@ -1073,6 +1073,21 @@ function readHeader(headers: HeadersInit | undefined, name: string): string | nu
   return h.get(name);
 }
 
+function safeJsonParse(raw: unknown, label: string): Record<string, unknown> {
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    throw new Error(`${label} must be a JSON object.`);
+  } catch (err) {
+    throw new Error(
+      err instanceof Error ? `${label}: ${err.message}` : `Invalid JSON in ${label}.`
+    );
+  }
+}
+
 export async function handleStaticApiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
   const parsedUrl = new URL(url, 'http://resilix.local');
@@ -1158,7 +1173,7 @@ export async function handleStaticApiRequest<T>(url: string, init?: RequestInit)
 
   // 5. POST /api/v1/events/ingest
   if (pathname === '/api/v1/events/ingest' && method === 'POST') {
-    const rawBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+    const rawBody = safeJsonParse(init?.body, 'Ingestion request body');
     const parsed = IngestEventRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -1216,6 +1231,7 @@ export async function handleStaticApiRequest<T>(url: string, init?: RequestInit)
         trace_id: traceId,
         source_system,
         event_type,
+        initial_payload: structuredClone(newEvent.sanitizedPayload),
       })
     );
     state.traceSpans[traceId] = [
@@ -1352,6 +1368,7 @@ export async function handleStaticApiRequest<T>(url: string, init?: RequestInit)
         trace_id: traceId,
         filename: fileEntry.name,
         format: parsedDoc.fileMeta.format,
+        initial_payload: structuredClone(newEvent.sanitizedPayload),
       })
     );
     state.traceSpans[traceId] = [
@@ -1421,7 +1438,7 @@ export async function handleStaticApiRequest<T>(url: string, init?: RequestInit)
   const dlqPatchMatch = pathname.match(/^\/api\/v1\/dlq\/([^/]+)\/payload$/);
   if (dlqPatchMatch && method === 'PATCH') {
     const dlqId = dlqPatchMatch[1]!;
-    const rawBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+    const rawBody = safeJsonParse(init?.body, 'DLQ patch request body');
     const parsed = PatchDlqPayloadSchema.safeParse(rawBody);
     if (!parsed.success) {
       throw new Error(parsed.error.issues[0]?.message ?? 'Invalid DLQ patch payload');
@@ -1451,7 +1468,7 @@ export async function handleStaticApiRequest<T>(url: string, init?: RequestInit)
   const dlqReplayMatch = pathname.match(/^\/api\/v1\/dlq\/([^/]+)\/replay$/);
   if (dlqReplayMatch && method === 'POST') {
     const dlqId = dlqReplayMatch[1]!;
-    const rawBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+    const rawBody = safeJsonParse(init?.body, 'DLQ replay request body');
     const dlq = state.dlqRecords.find((d) => d.id === dlqId);
     if (!dlq) throw new Error(`DLQ record ${dlqId} not found`);
     const event = state.events.find((e) => e.id === dlq.eventId);
@@ -1494,8 +1511,8 @@ export async function handleStaticApiRequest<T>(url: string, init?: RequestInit)
 
   // 10. POST /api/v1/dlq/bulk-replay
   if (pathname === '/api/v1/dlq/bulk-replay' && method === 'POST') {
-    const rawBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
-    const dlqIds: string[] = Array.isArray(rawBody?.dlq_ids) ? rawBody.dlq_ids : [];
+    const rawBody = safeJsonParse(init?.body, 'DLQ bulk replay request body');
+    const dlqIds: string[] = Array.isArray(rawBody?.dlq_ids) ? (rawBody.dlq_ids as string[]) : [];
     const results: Array<{ dlq_id: string; event_id?: string; status: string }> = [];
 
     for (const id of dlqIds) {
@@ -1525,7 +1542,7 @@ export async function handleStaticApiRequest<T>(url: string, init?: RequestInit)
 
   // 11. POST /api/v1/admin/reset
   if (pathname === '/api/v1/admin/reset' && method === 'POST') {
-    const rawBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+    const rawBody = safeJsonParse(init?.body, 'Workspace reset request body');
     const parsed = ResetWorkspaceRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       throw new Error('Explicit confirmation "CLEAR_ALL_DATA" is required to reset workspace.');

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Component, useMemo, useState, type ErrorInfo, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Activity,
@@ -399,6 +399,7 @@ function ResilixShell({ initialSection = 'command-center' }: ResilixShellProps) 
             <DataResetView
               onGoToCommandCenter={() => setActiveSection('command-center')}
               onGoToSimulator={() => setActiveSection('simulator')}
+              onWorkspaceCleared={() => setSelectedEventId(null)}
             />
           )}
         </main>
@@ -451,6 +452,57 @@ const defaultQueryClient = new QueryClient({
   },
 });
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class DashboardErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  override state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      message: error.message || 'An unexpected rendering error occurred.',
+    };
+  }
+
+  override componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Error captured cleanly by boundary UI without white-screening the workspace
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-slate-900 dark:bg-[#060913] dark:text-slate-100">
+          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-sm dark:border-[#1E293B] dark:bg-[#0D1322]">
+            <h1 className="text-base font-semibold">RESILIX Recovery View</h1>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              {this.state.message}
+            </p>
+            <div className="mt-4 flex gap-2">
+              <Button
+                size="sm"
+                onClick={() => this.setState({ hasError: false, message: '' })}
+              >
+                Try Again
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => window.location.reload()}
+              >
+                Reload Dashboard
+              </Button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export interface ResilixDashboardProps {
   queryClient?: QueryClient;
   initialSection?: NavSection;
@@ -461,11 +513,13 @@ export function ResilixDashboard({
   initialSection = 'command-center',
 }: ResilixDashboardProps) {
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <ResilixShell initialSection={initialSection} />
-      </ThemeProvider>
-    </QueryClientProvider>
+    <DashboardErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <ResilixShell initialSection={initialSection} />
+        </ThemeProvider>
+      </QueryClientProvider>
+    </DashboardErrorBoundary>
   );
 }
 

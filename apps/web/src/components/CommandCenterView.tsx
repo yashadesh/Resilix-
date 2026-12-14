@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import {
@@ -92,6 +92,17 @@ export function CommandCenterView({
     offset: 0,
   });
 
+  const refetchTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of refetchTimersRef.current) {
+        clearTimeout(timer);
+      }
+      refetchTimersRef.current = [];
+    };
+  }, []);
+
   const handleComposerDispatched = (
     response: ApiIngestResponse,
     meta: { sourceSystem: string; eventType: string }
@@ -104,14 +115,20 @@ export function CommandCenterView({
       isJsonEvent: true,
       updatedAt: Date.now(),
     });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.eventDetail(response.event_id) });
-    void metricsQuery.refetch();
-    void eventsQuery.refetch();
-    setTimeout(() => {
+    const refreshNow = () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.eventDetail(response.event_id) });
       void metricsQuery.refetch();
       void eventsQuery.refetch();
-    }, 650);
+    };
+    refreshNow();
+
+    for (const delayMs of [650, 1600]) {
+      const timer = setTimeout(() => {
+        refetchTimersRef.current = refetchTimersRef.current.filter((t) => t !== timer);
+        refreshNow();
+      }, delayMs);
+      refetchTimersRef.current.push(timer);
+    }
   };
 
   const metrics = metricsQuery.data;
@@ -306,7 +323,7 @@ export function CommandCenterView({
               </p>
             </div>
           </CardHeader>
-          <CardContent className="h-[260px]">
+          <CardContent className="h-[260px] min-w-0">
             {metricsQuery.isLoading ? (
               <Skeleton className="h-full w-full" />
             ) : !metrics || metrics.time_series.length === 0 ? (
@@ -320,7 +337,12 @@ export function CommandCenterView({
                 </Button>
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer
+                width="100%"
+                height={220}
+                minWidth={0}
+                initialDimension={{ width: 520, height: 220 }}
+              >
                 <AreaChart data={metrics.time_series} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                   <XAxis dataKey="bucket" stroke={axisTick} fontSize={11} fontFamily="JetBrains Mono, monospace" />
@@ -347,7 +369,7 @@ export function CommandCenterView({
               </p>
             </div>
           </CardHeader>
-          <CardContent className="h-[260px]">
+          <CardContent className="h-[260px] min-w-0">
             {metricsQuery.isLoading ? (
               <Skeleton className="h-full w-full" />
             ) : !metrics || metrics.retry_distribution.length === 0 ? (
@@ -355,7 +377,12 @@ export function CommandCenterView({
                 No retry telemetry recorded yet.
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer
+                width="100%"
+                height={220}
+                minWidth={0}
+                initialDimension={{ width: 420, height: 220 }}
+              >
                 <BarChart data={metrics.retry_distribution} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                   <XAxis dataKey="attempts" stroke={axisTick} fontSize={10} fontFamily="JetBrains Mono, monospace" />

@@ -1125,6 +1125,15 @@ describe('RESILIX Web Dashboard — States, DLQ Replay Flow & Theme Persistence'
     expect(duplicate.idempotent_replay).toBe(true);
     expect(duplicate.event_id).toBe(ingested.event_id);
 
+    // Event detail includes initial_payload in QUEUED audit log so Payload Diff works on static hosts
+    const detail = await resilixApi.getEventDetail(ingested.event_id);
+    const queuedLog = detail.audit_logs.find((l) => l.toState === 'QUEUED');
+    expect(queuedLog?.metadata?.['initial_payload']).toBeDefined();
+    expect(
+      (queuedLog?.metadata?.['initial_payload'] as Record<string, unknown>)?.['currency']
+    ).toBe('₹');
+    expect(detail.event.sanitizedPayload['currency']).toBe('INR');
+
     // Metrics reflect healed event and reset wipes workspace cleanly
     const summary = await resilixApi.getMetricsSummary();
     expect(summary.total_events).toBe(1);

@@ -285,7 +285,8 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     !API_BASE &&
     (contentType.includes('text/html') ||
       trimmedStart.startsWith('<!doctype html') ||
-      trimmedStart.startsWith('<html'));
+      trimmedStart.startsWith('<html') ||
+      (response.status === 405 && !contentType.includes('application/json')));
 
   if (isStaticHtmlRewrite) {
     staticSpaMode = true;
@@ -492,7 +493,15 @@ export function useEventDetail(eventId: string | null) {
     queryKey: queryKeys.eventDetail(eventId),
     queryFn: () => resilixApi.getEventDetail(eventId!),
     enabled: Boolean(eventId),
-    refetchInterval: 3000,
+    retry: false,
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      const status = query.state.data?.event?.status;
+      if (status === 'SUCCEEDED' || status === 'QUARANTINED' || status === 'DLQ_EXHAUSTED') {
+        return false;
+      }
+      return 3000;
+    },
     refetchIntervalInBackground: false,
   });
 }
